@@ -138,7 +138,7 @@
 
     <div class="display-box">
       <div class="dist-m" id="dispM">0.000 m</div>
-      <div class="dist-cm" id="dispCm">0.0 cm / 0 mm</div>
+      <div class="dist-cm" id="dispCm">0.00 cm / 0.0 mm</div>
     </div>
 
     <input type="text" id="noteInput" placeholder="輸入測量備註（例如：客廳寬度，可留空）" />
@@ -227,14 +227,14 @@
       if (!charFFB2) return;
       try {
         await charFFB2.writeValueWithoutResponse(CMD_ATK001);
-        await new Promise((r) => setTimeout(r, 120)); // 間隔 120ms
+        await new Promise((r) => setTimeout(r, 120));
         await charFFB2.writeValueWithoutResponse(CMD_ATK001);
       } catch (err) {
         updateStatus(`⚠️ 觸發失敗：${err.message}`);
       }
     }
 
-    // 解析 FFB2 回傳的 9-Byte 距離封包
+    // 解析 FFB2 回傳的 9-Byte 距離封包（原始單位為 0.1 mm）
     function handleNotification(event) {
       const value = event.target.value;
       if (value.byteLength === 9) {
@@ -257,9 +257,11 @@
             return;
           }
 
-          const mm = (d1 << 24) | (d2 << 16) | (d3 << 8) | d4;
-          const m = (mm / 1000).toFixed(3);
-          const cm = (mm / 10).toFixed(1);
+          // 原始數值單位為 0.1 毫米 (0.1 mm)
+          const rawTenthMm = (d1 << 24) | (d2 << 16) | (d3 << 8) | d4;
+          const m = (rawTenthMm / 10000).toFixed(4);
+          const cm = (rawTenthMm / 100).toFixed(2);
+          const mm = (rawTenthMm / 10).toFixed(1);
 
           document.getElementById("dispM").textContent = `${m} m`;
           document.getElementById("dispCm").textContent = `${cm} cm / ${mm} mm`;
