@@ -180,31 +180,48 @@
     }
 
     async function connectBLE() {
+    try {
+    updateStatus("🔍 搜尋 SNDWAY 測距儀中...");
+    bleDevice = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: "SNDWAY" }],
+      optionalServices: [SERVICE_UUID]
+    });
+
+    bleDevice.addEventListener("gattserverdisconnected", onDisconnected);
+
+    // 加入最多 3 次的穩定重試機制
+    let server = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        updateStatus("🔍 搜尋 SNDWAY 測距儀中...");
-        bleDevice = await navigator.bluetooth.requestDevice({
-          filters: [{ namePrefix: "SNDWAY" }],
-          optionalServices: [SERVICE_UUID]
-        });
+        updateStatus(`⏳ 正在建立 GATT 連線 (第 ${attempt} 次嘗試)...`);
+        server = await bleDevice.gatt.connect();
+        
+        // 關鍵修正：等待 500ms 讓 Windows 藍牙完成連線參數交握
+        await new Promise((r) => setTimeout(r, 500));
 
-        bleDevice.addEventListener("gattserverdisconnected", onDisconnected);
-        updateStatus("⏳ 正在建立 GATT 連線...");
-
-        const server = await bleDevice.gatt.connect();
-        const service = await server.getPrimaryService(SERVICE_UUID);
-        charFFB2 = await service.getCharacteristic(CHAR_FFB2_UUID);
-
-        await charFFB2.startNotifications();
-        charFFB2.addEventListener("characteristicvaluechanged", handleNotification);
-
-        updateStatus(`✅ 已連線：${bleDevice.name}`, true);
-        document.getElementById("btnMeasure").disabled = false;
-        document.getElementById("btnLaser").disabled = false;
-        document.getElementById("btnConnect").textContent = "🔄 重新連線";
-      } catch (err) {
-        updateStatus(`❌ 連線失敗：${err.message}`);
+        if (server.connected) {
+          const service = await server.getPrimaryService(SERVICE_UUID);
+          charFFB2 = await service.getCharacteristic(CHAR_FFB2_UUID);
+          break; // 成功取得特徵值，跳出重試迴圈
+        }
+      } catch (retryErr) {
+        console.warn(`第 ${attempt} 次嘗試失敗:`, retryErr);
+        if (attempt === 3) throw retryErr;
+        await new Promise((r) => setTimeout(r, 400));
       }
     }
+
+    await charFFB2.startNotifications();
+    charFFB2.addEventListener("characteristicvaluechanged", handleNotification);
+
+    updateStatus(`✅ 已連線：${bleDevice.name}`, true);
+    document.getElementById("btnMeasure").disabled = false;
+    document.getElementById("btnLaser").disabled = false;
+    document.getElementById("btnConnect").textContent = "🔄 重新連線";
+  } catch (err) {
+    updateStatus(`❌ 連線失敗：${err.message}`);
+  }
+}
 
     function onDisconnected() {
       updateStatus("⚠️ 藍牙已斷線，請重新連線");
