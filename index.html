@@ -165,90 +165,128 @@
   </div>
 
   <script>
-    const SERVICE_UUID = 0xffb0;
-    const CHAR_FFB2_UUID = 0xffb2;
+    const SERVICE_UUID = "0000ffb0-0000-1000-8000-00805f9b34fb";
+    const CHAR_FFB2_UUID = "0000ffb2-0000-1000-8000-00805f9b34fb";
     const CMD_ATK001 = new Uint8Array([0x41, 0x54, 0x4b, 0x30, 0x30, 0x31, 0x23]); // "ATK001#"
 
     let bleDevice = null;
     let charFFB2 = null;
     let records = [];
+    let isConnecting = false;
 
-    function updateStatus(msg, isConnected = false) {
+    function updateStatus(msg, state = "normal") {
       const el = document.getElementById("status");
       el.textContent = msg;
-      el.className = isConnected ? "status connected" : "status";
+      el.className = "status";
+      if (state === "connected") el.classList.add("connected");
+      if (state === "error") el.classList.add("error");
+    }
+    function setControlsEnabled(enabled) {
+      document.getElementById("btnMeasure").disabled = !enabled;
+      document.getElementById("btnLaser").disabled = !enabled;
     }
 
-    async function connectBLE() {
-    try {
-    updateStatus("🔍 搜尋 SNDWAY 測距儀中...");
-    bleDevice = await navigator.bluetooth.requestDevice({
-      filters: [{ namePrefix: "SNDWAY" }],
-      optionalServices: [SERVICE_UUID]
-    });
+     async function connectBLE(forceNewDevice = false) {
+      if (isConnecting) return;
+      isConnecting = true;
+      document.getElementById("btnConnect").disabled = true;
 
-    bleDevice.addEventListener("gattserverdisconnected", onDisconnected);
-
-    // 加入最多 3 次的穩定重試機制
-    let server = null;
-    for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        updateStatus(`⏳ 正在建立 GATT 連線 (第 ${attempt} 次嘗試)...`);
-        server = await bleDevice.gatt.connect();
-        
-        // 關鍵修正：等待 500ms 讓 Windows 藍牙完成連線參數交握
-        await new Promise((r) => setTimeout(r, 500));
+        if (!bleDevice || forceNewDevice) {
+          updateStatus("🔍 請在跳出視窗選擇 SNDWAY 測距儀...");
+          bleDevice = await navigator.bluetooth.requestDevice({
+            filters: [{ namePrefix: "SNDWAY" }],
+            optionalServices: [SERVICE_UUID]
+          });
 
-        if (server.connected) {
-          const service = await server.getPrimaryService(SERVICE_UUID);
-          charFFB2 = await service.getCharacteristic(CHAR_FFB2_UUID);
-          break; // 成功取得特徵值，跳出重試迴圈
+          bleDevice.removeEventListener("gattserverdisconnected", onDisconnected);
+          bleDevice.addEventListener("gattserverdisconnected", onDisconnected);
         }
-      } catch (retryErr) {
-        console.warn(`第 ${attempt} 次嘗試失敗:`, retryErr);
-        if (attempt === 3) throw retryErr;
-        await new Promise((r) => setTimeout(r, 400));
+
+        const maxRetries = 4;
+        for (let attempt = 1; attempt <= maxRetries; attempt++) {
+          try {
+            updateStatus(`⏳ 建立 GATT 連線與探索服務 (第 ${attempt}/${maxRetries} 次)...`);
+
+            if (bleDevice.gatt.connected) {
+              bleDevice.gatt.disconnect();
+              await new Promise((r) => setTimeout(r, 300));
+            }
+
+            const server = await bleDevice.gatt.connect();
+            await new Promise((r) => setTimeout(r, 600));
+
+            if (!server.connected) {
+              throw new Error("握手期間設備主動斷線");
+            }
+
+            const service = await server.getPrimaryService(SERVICE_UUID);
+            charFFB2 = await service.getCharacteristic(CHAR_FFB2_UUID);
+
+            await charFFB2.startNotifications();
+            charFFB2.removeEventListener("characteristicvaluechanged", handleNotification);
+            charFFB2.addEventListener("characteristicvaluechanged", handleNotification);
+
+            updateStatus(`✅ 已連線：${bleDevice.name || "SNDWAY 測距儀"}`, "connected");
+            setControlsEnabled(true);
+
+            const btnConnect = document.getElementById("btnConnect");
+            btnConnect.textContent = "🔄 快速重新連線";
+            btnConnect.onclick = () => connectBLE(false);
+            return;
+
+          } catch (retryErr) {
+            console.warn(`第 ${attempt} 次連線失敗:`, retryErr);
+            if (attempt === maxRetries) {
+              throw retryErr;
+            }
+            await new Promise((r) => setTimeout(r, 400 + attempt * 400));
+          }
+        }
+      } catch (err) {
+        console.error("最終連線失敗:", err);
+        updateStatus(`❌ 連線失敗：${err.message}（請按測距儀按鍵喚醒後再試）`, "error");
+        setControlsEnabled(false);
+      } finally {
+        isConnecting = false;
+        document.getElementById("btnConnect").disabled = false;
       }
     }
-
-    await charFFB2.startNotifications();
-    charFFB2.addEventListener("characteristicvaluechanged", handleNotification);
-
-    updateStatus(`✅ 已連線：${bleDevice.name}`, true);
-    document.getElementById("btnMeasure").disabled = false;
-    document.getElementById("btnLaser").disabled = false;
-    document.getElementById("btnConnect").textContent = "🔄 重新連線";
-  } catch (err) {
-    updateStatus(`❌ 連線失敗：${err.message}`);
-  }
-}
-
     function onDisconnected() {
-      updateStatus("⚠️ 藍牙已斷線，請重新連線");
-      document.getElementById("btnMeasure").disabled = true;
-      document.getElementById("btnLaser").disabled = true;
+      updateStatus("⚠️ 藍牙已斷線（超過 30 秒未操作或設備休眠），請點擊「快速重新連線」", "error");
+      setControlsEnabled(false);
+      charFFB2 = null;
+    }
+
+    async function writeCommand(cmdBytes) {
+      if (!charFFB2 || !bleDevice || !bleDevice.gatt.connected) {
+        updateStatus("⚠️ 尚未連線，請先重新連線", "error");
+        return false;
+      }
+      try {
+        if (charFFB2.properties.writeWithoutResponse) {
+          await charFFB2.writeValueWithoutResponse(cmdBytes);
+        } else {
+          await charFFB2.writeValue(cmdBytes);
+        }
+        return true;
+      } catch (err) {
+        updateStatus(`⚠️ 指令發送失敗：${err.message}`, "error");
+        return false;
+      }
     }
 
     // 單次發送 ATK001#（等同按一次實體測量鍵：開雷射瞄準）
     async function sendSingleKey() {
-      if (!charFFB2) return;
-      try {
-        await charFFB2.writeValueWithoutResponse(CMD_ATK001);
-      } catch (err) {
-        updateStatus(`⚠️ 發送失敗：${err.message}`);
-      }
+      await writeCommand(CMD_ATK001);
     }
 
     // 連續發送兩次 ATK001#（開雷射 + 立即執行單次測量）
     async function triggerMeasure() {
-      if (!charFFB2) return;
-      try {
-        await charFFB2.writeValueWithoutResponse(CMD_ATK001);
-        await new Promise((r) => setTimeout(r, 120));
-        await charFFB2.writeValueWithoutResponse(CMD_ATK001);
-      } catch (err) {
-        updateStatus(`⚠️ 觸發失敗：${err.message}`);
-      }
+      const ok1 = await writeCommand(CMD_ATK001);
+      if (!ok1) return;
+      await new Promise((r) => setTimeout(r, 150));
+      await writeCommand(CMD_ATK001);
     }
 
     // 解析 FFB2 回傳的 9-Byte 距離封包（原始單位為 0.1 mm）
