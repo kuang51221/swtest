@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8" />
-  <title>SNDWAY FFB2 雙向通訊測試</title>
+  <title>SNDWAY FFB2 超時容錯測試器</title>
   <style>
     body { font-family: monospace; background: #0f172a; color: #e2e8f0; padding: 16px; }
     .container { max-width: 720px; margin: 0 auto; background: #1e293b; border-radius: 10px; padding: 18px; }
@@ -19,13 +19,14 @@
     .log-box { background: #020617; border: 1px solid #334155; border-radius: 6px; padding: 10px; height: 320px; overflow-y: auto; font-size: 12px; line-height: 1.5; }
     .c-step { color: #38bdf8; }
     .c-ok { color: #4ade80; }
+    .c-warn { color: #fbbf24; }
     .c-notify { color: #f472b6; font-weight: bold; }
     .c-err { color: #f87171; }
   </style>
 </head>
 <body>
   <div class="container">
-    <h2>SNDWAY FFB2 雙向通訊測試</h2>
+    <h2>SNDWAY FFB2 雙向通訊測試（含 CCCD 超時容錯）</h2>
     <div class="toolbar">
       <button id="btnScan" class="btn-scan">1. 連線 SNDWAY</button>
       <button id="btnCmd" class="btn-cmd" disabled>2. 單發 ATK001# (開雷射)</button>
@@ -33,7 +34,7 @@
       <button id="btnDisc" class="btn-disc" disabled>斷開</button>
       <button id="btnClr" class="btn-clr">清除日誌</button>
     </div>
-    <div id="infoBox" class="box">狀態：Disconnected | 目標特徵值：FFB2 [writeWithoutResponse, notify]</div>
+    <div id="infoBox" class="box">狀態：Disconnected | 特徵值：FFB2 [writeWithoutResponse, notify]</div>
     <div id="logBox" class="log-box"></div>
   </div>
 
@@ -86,11 +87,23 @@
         cFFB2 = await svc.getCharacteristic(FFB2_UUID);
         log("階段 3 完成：已取得 FFB2", "c-ok");
 
-        log("階段 4：啟動 FFB2 startNotifications()...", "c-step");
-        await cFFB2.startNotifications();
+        // 先綁定事件監聽器
         cFFB2.removeEventListener("characteristicvaluechanged", onNotify);
         cFFB2.addEventListener("characteristicvaluechanged", onNotify);
-        log("階段 4 完成：FFB2 Notify 已開啟！可開始發送指令", "c-ok");
+
+        log("階段 4：啟動 startNotifications() (上限等待 1.5 秒)...", "c-step");
+        // 關鍵修正：避免設備不回傳 CCCD Write Response 導致卡死 30 秒
+        await Promise.race([
+          cFFB2.startNotifications().then(() => {
+            log("階段 4 完成：CCCD 訂閱正常回應！", "c-ok");
+          }),
+          new Promise(r => setTimeout(() => {
+            log("階段 4 提示：設備未回傳 CCCD 確認，已自動略過等待並啟用發送功能", "c-warn");
+            r();
+          }, 1500))
+        ]);
+
+        log("階段 5：就緒！請在 30 秒內點擊「2. 單發 ATK001#」測試雷射", "c-ok");
       } catch (err) {
         log("錯誤：" + err.name + " - " + err.message, "c-err");
         setUI(false);
@@ -103,6 +116,7 @@
       if (!cFFB2 || !bleDev || !bleDev.gatt.connected) return log("未連線", "c-err");
       log("發送 ATK001# (writeWithoutResponse) -> FFB2", "c-step");
       await cFFB2.writeValueWithoutResponse(CMD_ATK001);
+      log("指令已送出！", "c-ok");
     }
 
     document.getElementById("btnCmd").onclick = async function () {
