@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SNDWAY 雷射測距儀遙控器</title>
+  <title>SNDWAY GATT 服務診斷工具</title>
   <style>
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background-color: #f4f6f9;
-      color: #222;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      background-color: #0f172a;
+      color: #e2e8f0;
       margin: 0;
       padding: 16px;
       display: flex;
@@ -17,362 +17,246 @@
     }
     .container {
       width: 100%;
-      max-width: 480px;
-      background: #fff;
-      border-radius: 16px;
+      max-width: 720px;
+      background: #1e293b;
+      border-radius: 12px;
       padding: 20px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
       box-sizing: border-box;
     }
     h2 {
-      margin: 0 0 12px 0;
-      font-size: 20px;
-      text-align: center;
-      color: #1a73e8;
-    }
-    .status {
-      text-align: center;
-      font-size: 14px;
-      padding: 8px;
-      border-radius: 8px;
-      background: #eef2f7;
-      margin-bottom: 16px;
-      color: #555;
-    }
-    .status.connected {
-      background: #e6f4ea;
-      color: #137333;
-      font-weight: bold;
-    }
-    .display-box {
-      background: #1e293b;
-      color: #38bdf8;
-      border-radius: 12px;
-      padding: 20px;
-      text-align: center;
-      margin-bottom: 16px;
-    }
-    .dist-m {
-      font-size: 42px;
-      font-weight: bold;
-      letter-spacing: 1px;
-    }
-    .dist-cm {
+      margin: 0 0 16px 0;
       font-size: 18px;
-      color: #94a3b8;
-      margin-top: 4px;
+      color: #38bdf8;
+      border-bottom: 1px solid #334155;
+      padding-bottom: 10px;
     }
-    input[type="text"] {
-      width: 100%;
-      padding: 12px;
-      font-size: 16px;
-      border: 1px solid #ccc;
-      border-radius: 10px;
-      margin-bottom: 12px;
-      box-sizing: border-box;
-    }
-    .btn-group {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
+    .toolbar {
+      display: flex;
       gap: 10px;
       margin-bottom: 16px;
+      flex-wrap: wrap;
     }
     button {
-      padding: 14px;
-      font-size: 16px;
+      padding: 10px 16px;
+      font-size: 14px;
       font-weight: bold;
       border: none;
-      border-radius: 10px;
+      border-radius: 8px;
       cursor: pointer;
-      transition: opacity 0.2s;
-    }
-    button:active {
-      opacity: 0.75;
     }
     button:disabled {
-      background: #cbd5e1 !important;
-      color: #64748b !important;
+      opacity: 0.5;
       cursor: not-allowed;
     }
-    .btn-connect {
-      background: #1a73e8;
-      color: #fff;
-      grid-column: span 2;
+    .btn-primary { background: #0284c7; color: #fff; }
+    .btn-danger { background: #dc2626; color: #fff; }
+    .btn-secondary { background: #475569; color: #fff; }
+    .info-card {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      line-height: 1.6;
     }
-    .btn-measure {
-      background: #ea4335;
-      color: #fff;
-      grid-column: span 2;
-      font-size: 18px;
-      padding: 16px;
+    .info-label { color: #94a3b8; display: inline-block; width: 130px; }
+    .status-badge {
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-weight: bold;
+      background: #334155;
+      color: #cbd5e1;
     }
-    .btn-laser {
-      background: #f59e0b;
-      color: #fff;
-    }
-    .btn-export {
-      background: #10b981;
-      color: #fff;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
+    .status-badge.ok { background: #065f46; color: #34d399; }
+    .status-badge.err { background: #7f1d1d; color: #fca5a5; }
+    .section-title {
       font-size: 14px;
-      margin-top: 8px;
+      font-weight: bold;
+      color: #94a3b8;
+      margin: 12px 0 6px 0;
     }
-    th, td {
-      border-bottom: 1px solid #e2e8f0;
-      padding: 8px 4px;
-      text-align: center;
+    .tree-box {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 12px;
+      min-height: 80px;
+      font-size: 13px;
+      margin-bottom: 16px;
+      white-space: pre-wrap;
+      word-break: break-all;
     }
-    th {
-      background: #f8fafc;
-      color: #475569;
+    .log-box {
+      background: #020617;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 12px;
+      height: 280px;
+      overflow-y: auto;
+      font-size: 12px;
+      line-height: 1.5;
     }
+    .log-time { color: #64748b; margin-right: 6px; }
+    .log-step { color: #38bdf8; }
+    .log-ok { color: #4ade80; }
+    .log-warn { color: #fbbf24; }
+    .log-err { color: #f87171; }
   </style>
 </head>
 <body>
   <div class="container">
-    <h2>📏 SNDWAY 雷射測距儀</h2>
-    <div id="status" class="status">尚未連線（請先關閉 nRF Connect / JoyPlan）</div>
+    <h2>🔍 SNDWAY GATT 服務與階段診斷器</h2>
 
-    <div class="display-box">
-      <div class="dist-m" id="dispM">0.000 m</div>
-      <div class="dist-cm" id="dispCm">0.00 cm / 0.0 mm</div>
+    <div class="toolbar">
+      <button id="btnScan" class="btn-primary" onclick="startDiagnosis()">1. 掃描並連線 SNDWAY</button>
+      <button id="btnDisconnect" class="btn-danger" onclick="disconnectDevice()" disabled>斷開連線</button>
+      <button class="btn-secondary" onclick="clearLogs()">清除日誌</button>
     </div>
 
-    <input type="text" id="noteInput" placeholder="輸入測量備註（例如：客廳寬度，可留空）" />
-
-    <div class="btn-group">
-      <button id="btnConnect" class="btn-connect" onclick="connectBLE()">🔗 連線測距儀</button>
-      <button id="btnMeasure" class="btn-measure" onclick="triggerMeasure()" disabled>🎯 遠端觸發測距</button>
-      <button id="btnLaser" class="btn-laser" onclick="sendSingleKey()" disabled>🔴 單按開雷射</button>
-      <button id="btnExport" class="btn-export" onclick="exportCSV()">📥 匯出 CSV</button>
+    <div class="info-card">
+      <div><span class="info-label">Device Name:</span><span id="infoName">-</span></div>
+      <div><span class="info-label">Device ID:</span><span id="infoId">-</span></div>
+      <div><span class="info-label">GATT Connected:</span><span id="infoStatus" class="status-badge">Disconnected</span></div>
+      <div><span class="info-label">Target Service:</span><span>0000ffb0-0000-1000-8000-00805f9b34fb</span></div>
     </div>
 
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>時間</th>
-          <th>公尺 (m)</th>
-          <th>公分 (cm)</th>
-          <th>備註</th>
-        </tr>
-      </thead>
-      <tbody id="recordBody"></tbody>
-    </table>
+    <div class="section-title">📋 Services & Characteristics 樹狀結構：</div>
+    <div id="serviceTree" class="tree-box">尚未取得服務列表...</div>
+
+    <div class="section-title">⏱️ 執行階段詳細日誌 (Step-by-Step Log)：</div>
+    <div id="logBox" class="log-box"></div>
   </div>
 
   <script>
-    const SERVICE_UUID = "0000ffb0-0000-1000-8000-00805f9b34fb";
-    const CHAR_FFB2_UUID = "0000ffb2-0000-1000-8000-00805f9b34fb";
-    const CMD_ATK001 = new Uint8Array([0x41, 0x54, 0x4b, 0x30, 0x30, 0x31, 0x23]); // "ATK001#"
+    const TARGET_SERVICE = "0000ffb0-0000-1000-8000-00805f9b34fb";
+    const KNOWN_SERVICES = [
+      "0000ffb0-0000-1000-8000-00805f9b34fb",
+      "f000ffc0-0451-4000-b000-000000000000",
+      "00001800-0000-1000-8000-00805f9b34fb",
+      "00001801-0000-1000-8000-00805f9b34fb"
+    ];
 
-    let bleDevice = null;
-    let charFFB2 = null;
-    let records = [];
-    let isConnecting = false;
+    let currentDevice = null;
 
-    function updateStatus(msg, state = "normal") {
-      const el = document.getElementById("status");
-      el.textContent = msg;
-      el.className = "status";
-      if (state === "connected") el.classList.add("connected");
-      if (state === "error") el.classList.add("error");
-    }
-    function setControlsEnabled(enabled) {
-      document.getElementById("btnMeasure").disabled = !enabled;
-      document.getElementById("btnLaser").disabled = !enabled;
-    }
-
-     async function connectBLE(forceNewDevice = false) {
-      if (isConnecting) return;
-      isConnecting = true;
-      document.getElementById("btnConnect").disabled = true;
-
-      try {
-        if (!bleDevice || forceNewDevice) {
-          updateStatus("🔍 請在跳出視窗選擇 SNDWAY 測距儀...");
-          bleDevice = await navigator.bluetooth.requestDevice({
-            filters: [{ namePrefix: "SNDWAY" }],
-            optionalServices: [SERVICE_UUID]
-          });
-
-          bleDevice.removeEventListener("gattserverdisconnected", onDisconnected);
-          bleDevice.addEventListener("gattserverdisconnected", onDisconnected);
-        }
-
-        const maxRetries = 4;
-        for (let attempt = 1; attempt <= maxRetries; attempt++) {
-          try {
-            updateStatus(`⏳ 建立 GATT 連線 (第 ${attempt}/${maxRetries} 次)...`);
-            const server = await bleDevice.gatt.connect();
-
-            await new Promise((r) => setTimeout(r, 300));
-
-            if (!server.connected) {
-              throw new Error("握手後設備斷線");
-            }
-
-            // 強制探索所有主要服務，解決 Services 列表空白的問題
-            const services = await server.getPrimaryServices();
-            const service = services.find((s) => s.uuid === SERVICE_UUID);
-            if (!service) {
-              throw new Error("未發現 FFB0 服務，請重開測距儀電源再試");
-            }
-            
-            charFFB2 = await service.getCharacteristic(CHAR_FFB2_UUID);
-
-            await charFFB2.startNotifications();
-            charFFB2.removeEventListener("characteristicvaluechanged", handleNotification);
-            charFFB2.addEventListener("characteristicvaluechanged", handleNotification);
-
-            updateStatus(`✅ 已連線：${bleDevice.name || "SNDWAY 測距儀"}`, "connected");
-            setControlsEnabled(true);
-
-            const btnConnect = document.getElementById("btnConnect");
-            btnConnect.textContent = "🔄 快速重新連線";
-            btnConnect.onclick = () => connectBLE(false);
-            return;
-
-          } catch (retryErr) {
-            console.warn(`第 ${attempt} 次連線失敗:`, retryErr);
-            if (attempt === maxRetries) {
-              throw retryErr;
-            }
-            await new Promise((r) => setTimeout(r, 400 + attempt * 400));
-          }
-        }
-      } catch (err) {
-        console.error("最終連線失敗:", err);
-        updateStatus(`❌ 連線失敗：${err.message}（請按測距儀按鍵喚醒後再試）`, "error");
-        setControlsEnabled(false);
-      } finally {
-        isConnecting = false;
-        document.getElementById("btnConnect").disabled = false;
-      }
-    }
-    function onDisconnected() {
-      updateStatus("⚠️ 藍牙已斷線（超過 30 秒未操作或設備休眠），請點擊「快速重新連線」", "error");
-      setControlsEnabled(false);
-      charFFB2 = null;
-    }
-
-    async function writeCommand(cmdBytes) {
-      if (!charFFB2 || !bleDevice || !bleDevice.gatt.connected) {
-        updateStatus("⚠️ 尚未連線，請先重新連線", "error");
-        return false;
-      }
-      try {
-        if (charFFB2.properties.writeWithoutResponse) {
-          await charFFB2.writeValueWithoutResponse(cmdBytes);
-        } else {
-          await charFFB2.writeValue(cmdBytes);
-        }
-        return true;
-      } catch (err) {
-        updateStatus(`⚠️ 指令發送失敗：${err.message}`, "error");
-        return false;
-      }
-    }
-
-    // 單次發送 ATK001#（等同按一次實體測量鍵：開雷射瞄準）
-    async function sendSingleKey() {
-      await writeCommand(CMD_ATK001);
-    }
-
-    // 連續發送兩次 ATK001#（開雷射 + 立即執行單次測量）
-    async function triggerMeasure() {
-      const ok1 = await writeCommand(CMD_ATK001);
-      if (!ok1) return;
-      await new Promise((r) => setTimeout(r, 150));
-      await writeCommand(CMD_ATK001);
-    }
-
-    // 解析 FFB2 回傳的 9-Byte 距離封包（原始單位為 0.1 mm）
-    function handleNotification(event) {
-      const value = event.target.value;
-      if (value.byteLength === 9) {
-        // 檢查開頭 'ATD' (0x41 0x54 0x44) 與結尾 '#' (0x23)
-        if (
-          value.getUint8(0) === 0x41 &&
-          value.getUint8(1) === 0x54 &&
-          value.getUint8(2) === 0x44 &&
-          value.getUint8(8) === 0x23
-        ) {
-          const d1 = value.getUint8(3);
-          const d2 = value.getUint8(4);
-          const d3 = value.getUint8(5);
-          const d4 = value.getUint8(6);
-          const checksum = value.getUint8(7);
-
-          // 驗證校驗碼
-          if (((d1 + d2 + d3 + d4) & 0xff) !== checksum) {
-            console.warn("Checksum mismatch");
-            return;
-          }
-
-          // 原始數值單位為 0.1 毫米 (0.1 mm)
-          const rawTenthMm = (d1 << 24) | (d2 << 16) | (d3 << 8) | d4;
-          const m = (rawTenthMm / 10000).toFixed(4);
-          const cm = (rawTenthMm / 100).toFixed(2);
-          const mm = (rawTenthMm / 10).toFixed(1);
-
-          document.getElementById("dispM").textContent = `${m} m`;
-          document.getElementById("dispCm").textContent = `${cm} cm / ${mm} mm`;
-
-          addRecord(m, cm, mm);
-        }
-      }
-    }
-
-    function addRecord(m, cm, mm) {
+    function getTimestamp() {
       const now = new Date();
-      const timeStr = now.toTimeString().split(" ")[0];
-      const noteInput = document.getElementById("noteInput");
-      const note = noteInput.value.trim();
-
-      records.unshift({ index: records.length + 1, time: timeStr, m, cm, mm, note });
-      renderTable();
+      const t = now.toTimeString().split(" ")[0];
+      const ms = String(now.getMilliseconds()).padStart(3, "0");
+      return `[${t}.${ms}]`;
     }
 
-    function renderTable() {
-      const tbody = document.getElementById("recordBody");
-      tbody.innerHTML = records
-        .map(
-          (r) => `
-        <tr>
-          <td>${r.index}</td>
-          <td>${r.time}</td>
-          <td><b>${r.m}</b></td>
-          <td>${r.cm}</td>
-          <td>${r.note || "-"}</td>
-        </tr>`
-        )
-        .join("");
+    function addLog(msg, type = "step") {
+      const box = document.getElementById("logBox");
+      const line = document.createElement("div");
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "log-time";
+      timeSpan.textContent = getTimestamp();
+
+      const msgSpan = document.createElement("span");
+      msgSpan.className = "log-" + type;
+      msgSpan.textContent = msg;
+
+      line.appendChild(timeSpan);
+      line.appendChild(msgSpan);
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
     }
 
-    function exportCSV() {
-      if (records.length === 0) {
-        alert("目前沒有測量紀錄可匯出！");
-        return;
+    function setConnectedUI(connected) {
+      const badge = document.getElementById("infoStatus");
+      badge.textContent = connected ? "Connected" : "Disconnected";
+      badge.className = "status-badge " + (connected ? "ok" : "err");
+      document.getElementById("btnDisconnect").disabled = !connected;
+    }
+
+    function clearLogs() {
+      document.getElementById("logBox").innerHTML = "";
+    }
+
+    function disconnectDevice() {
+      if (currentDevice && currentDevice.gatt.connected) {
+        addLog("使用者手動呼叫 device.gatt.disconnect()", "warn");
+        currentDevice.gatt.disconnect();
       }
-      let csv = "\uFEFF編號,時間,公尺(m),公分(cm),毫米(mm),備註\n";
-      records
-        .slice()
-        .reverse()
-        .forEach((r) => {
-          csv += `${r.index},${r.time},${r.m},${r.cm},${r.mm},"${r.note}"\n`;
+    }
+
+    async function startDiagnosis() {
+      const btnScan = document.getElementById("btnScan");
+      btnScan.disabled = true;
+      document.getElementById("serviceTree").textContent = "等待連線探索中...";
+
+      try {
+        addLog("階段 1：呼叫 navigator.bluetooth.requestDevice()，過濾 namePrefix: 'SNDWAY'...", "step");
+        currentDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "SNDWAY" }],
+          optionalServices: KNOWN_SERVICES
         });
 
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `SNDWAY_測量紀錄_${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+        document.getElementById("infoName").textContent = currentDevice.name || "(無名稱)";
+        document.getElementById("infoId").textContent = currentDevice.id || "-";
+        addLog(`階段 1 完成：已選定設備 Name="${currentDevice.name}", ID="${currentDevice.id}"`, "ok");
+
+        currentDevice.removeEventListener("gattserverdisconnected", onGattDisconnected);
+        currentDevice.addEventListener("gattserverdisconnected", onGattDisconnected);
+
+        addLog("階段 2：開始呼叫 device.gatt.connect() 建立底層連線...", "step");
+        const server = await currentDevice.gatt.connect();
+        setConnectedUI(server.connected);
+        addLog(`階段 2 完成：device.gatt.connect() 返回，server.connected = ${server.connected}`, "ok");
+
+        addLog("階段 3：等待 400ms 讓 Windows Realtek 驅動完成服務發現交握...", "step");
+        await new Promise((r) => setTimeout(r, 400));
+
+        if (!server.connected) {
+          throw new Error("等待交握期間 GATT Server 已斷線 (server.connected = false)");
+        }
+
+        addLog("階段 4：呼叫 server.getPrimaryServices() 取得所有授權的服務列表...", "step");
+        const services = await server.getPrimaryServices();
+        addLog(`階段 4 完成：共取得 ${services.length} 個 Primary Services`, "ok");
+
+        let treeOutput = "";
+        for (const service of services) {
+          const isTarget = service.uuid === TARGET_SERVICE ? "  <-- [目標服務]" : "";
+          treeOutput += `Service: ${service.uuid}${isTarget}\n`;
+          addLog(`階段 5：探索 Service [${service.uuid}] 底下的 Characteristics...`, "step");
+
+          try {
+            const chars = await service.getCharacteristics();
+            addLog(`  └─ 找到 ${chars.length} 個 Characteristics`, "ok");
+
+            for (const c of chars) {
+              const props = [];
+              for (const k in c.properties) {
+                if (c.properties[k] === true) props.push(k);
+              }
+              treeOutput += `  ├─ Characteristic: ${c.uuid}\n`;
+              treeOutput += `  │    Properties: [${props.join(", ")}]\n`;
+            }
+          } catch (charErr) {
+            treeOutput += `  └─ 讀取 Characteristics 失敗: ${charErr.message}\n`;
+            addLog(`  └─ 讀取 Characteristics 失敗: ${charErr.message}`, "err");
+          }
+          treeOutput += "\n";
+        }
+
+        document.getElementById("serviceTree").textContent = treeOutput || "未回傳任何服務";
+        addLog("階段 6：所有服務與特徵值列舉完成！", "ok");
+
+      } catch (err) {
+        addLog(`❌ 流程中斷發生錯誤：${err.name}: ${err.message}`, "err");
+        document.getElementById("serviceTree").textContent = `錯誤：${err.message}`;
+        setConnectedUI(false);
+      } finally {
+        btnScan.disabled = false;
+      }
+    }
+
+    function onGattDisconnected(event) {
+      setConnectedUI(false);
+      addLog("⚠️ 事件觸發：gattserverdisconnected（設備已斷開連線）", "err");
     }
   </script>
 </body>
