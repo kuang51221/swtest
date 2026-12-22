@@ -209,10 +209,19 @@
             updateStatus(`⏳ 建立 GATT 連線 (第 ${attempt}/${maxRetries} 次)...`);
             const server = await bleDevice.gatt.connect();
 
-            // 縮短等待時間至 150ms，避免等太久被 TI 晶片或服務刷新踢掉
-            await new Promise((r) => setTimeout(r, 150));
+            await new Promise((r) => setTimeout(r, 300));
 
-            const service = await server.getPrimaryService(SERVICE_UUID);
+            if (!server.connected) {
+              throw new Error("握手後設備斷線");
+            }
+
+            // 強制探索所有主要服務，解決 Services 列表空白的問題
+            const services = await server.getPrimaryServices();
+            const service = services.find((s) => s.uuid === SERVICE_UUID);
+            if (!service) {
+              throw new Error("未發現 FFB0 服務，請重開測距儀電源再試");
+            }
+            
             charFFB2 = await service.getCharacteristic(CHAR_FFB2_UUID);
 
             await charFFB2.startNotifications();
