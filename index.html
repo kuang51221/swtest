@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8" />
-  <title>SNDWAY FFB2 超時容錯測試器</title>
+  <title>SNDWAY 無阻塞指令與 Notify 測試器</title>
   <style>
     body { font-family: monospace; background: #0f172a; color: #e2e8f0; padding: 16px; }
     .container { max-width: 720px; margin: 0 auto; background: #1e293b; border-radius: 10px; padding: 18px; }
@@ -13,6 +13,8 @@
     .btn-scan { background: #0284c7; }
     .btn-cmd { background: #16a34a; }
     .btn-meas { background: #ea580c; }
+    .btn-sub1 { background: #7c3aed; }
+    .btn-sub2 { background: #9333ea; }
     .btn-disc { background: #dc2626; }
     .btn-clr { background: #475569; }
     .box { background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 10px; margin-bottom: 12px; font-size: 13px; white-space: pre-wrap; }
@@ -26,24 +28,27 @@
 </head>
 <body>
   <div class="container">
-    <h2>SNDWAY FFB2 雙向通訊測試（含 CCCD 超時容錯）</h2>
+    <h2>SNDWAY 無阻塞指令與 Notify 測試器</h2>
     <div class="toolbar">
-      <button id="btnScan" class="btn-scan">1. 連線 SNDWAY</button>
-      <button id="btnCmd" class="btn-cmd" disabled>2. 單發 ATK001# (開雷射)</button>
+      <button id="btnScan" class="btn-scan">1. 連線 (不阻塞佇列)</button>
+      <button id="btnCmd" class="btn-cmd" disabled>2. 發送 ATK001# (開雷射)</button>
       <button id="btnMeas" class="btn-meas" disabled>3. 連發兩次 (測距)</button>
+      <button id="btnSub1" class="btn-sub1" disabled>4A. 訂閱 FFB1 Notify</button>
+      <button id="btnSub2" class="btn-sub2" disabled>4B. 訂閱 FFB2 Notify</button>
       <button id="btnDisc" class="btn-disc" disabled>斷開</button>
       <button id="btnClr" class="btn-clr">清除日誌</button>
     </div>
-    <div id="infoBox" class="box">狀態：Disconnected | 特徵值：FFB2 [writeWithoutResponse, notify]</div>
+    <div id="infoBox" class="box">狀態：Disconnected</div>
     <div id="logBox" class="log-box"></div>
   </div>
 
   <script>
     const SVC_UUID = "0000ffb0-0000-1000-8000-00805f9b34fb";
+    const FFB1_UUID = "0000ffb1-0000-1000-8000-00805f9b34fb";
     const FFB2_UUID = "0000ffb2-0000-1000-8000-00805f9b34fb";
     const CMD_ATK001 = new Uint8Array([0x41, 0x54, 0x4b, 0x30, 0x30, 0x31, 0x23]);
 
-    let bleDev = null, cFFB2 = null;
+    let bleDev = null, cFFB1 = null, cFFB2 = null;
 
     function log(msg, cls) {
       const box = document.getElementById("logBox");
@@ -56,18 +61,23 @@
       box.scrollTop = box.scrollHeight;
     }
 
+    function getProps(c) {
+      const arr = [];
+      for (const k in c.properties) { if (c.properties[k] === true) arr.push(k); }
+      return arr.join(", ");
+    }
+
     function setUI(connected) {
       document.getElementById("btnCmd").disabled = !connected;
       document.getElementById("btnMeas").disabled = !connected;
+      document.getElementById("btnSub1").disabled = !(connected && cFFB1);
+      document.getElementById("btnSub2").disabled = !(connected && cFFB2);
       document.getElementById("btnDisc").disabled = !connected;
-      const name = bleDev ? bleDev.name : "-";
-      document.getElementById("infoBox").textContent =
-        "設備: " + name + " | GATT: " + (connected ? "Connected" : "Disconnected") + " | 特徵值: FFB2";
     }
 
     document.getElementById("btnScan").onclick = async function () {
       this.disabled = true;
-      cFFB2 = null;
+      cFFB1 = null; cFFB2 = null;
       try {
         log("階段 1：搜尋 SNDWAY...", "c-step");
         bleDev = await navigator.bluetooth.requestDevice({
@@ -79,33 +89,29 @@
 
         log("階段 2：建立 GATT 連線...", "c-step");
         const server = await bleDev.gatt.connect();
-        setUI(server.connected);
         await new Promise(r => setTimeout(r, 200));
 
-        log("階段 3：取得 FFB0 與 FFB2...", "c-step");
+        log("階段 3：取得 FFB0 服務與特徵值...", "c-step");
         const svc = await server.getPrimaryService(SVC_UUID);
+
         cFFB2 = await svc.getCharacteristic(FFB2_UUID);
-        log("階段 3 完成：已取得 FFB2", "c-ok");
-
-        // 先綁定事件監聽器
-        cFFB2.removeEventListener("characteristicvaluechanged", onNotify);
         cFFB2.addEventListener("characteristicvaluechanged", onNotify);
+        log("取得 FFB2 屬性: [" + getProps(cFFB2) + "]", "c-ok");
 
-        log("階段 4：啟動 startNotifications() (上限等待 1.5 秒)...", "c-step");
-        // 關鍵修正：避免設備不回傳 CCCD Write Response 導致卡死 30 秒
-        await Promise.race([
-          cFFB2.startNotifications().then(() => {
-            log("階段 4 完成：CCCD 訂閱正常回應！", "c-ok");
-          }),
-          new Promise(r => setTimeout(() => {
-            log("階段 4 提示：設備未回傳 CCCD 確認，已自動略過等待並啟用發送功能", "c-warn");
-            r();
-          }, 1500))
-        ]);
+        try {
+          cFFB1 = await svc.getCharacteristic(FFB1_UUID);
+          cFFB1.addEventListener("characteristicvaluechanged", onNotify);
+          log("取得 FFB1 屬性: [" + getProps(cFFB1) + "]", "c-ok");
+        } catch (e) {
+          log("無 FFB1 或讀取略過: " + e.message, "c-warn");
+        }
 
-        log("階段 5：就緒！請在 30 秒內點擊「2. 單發 ATK001#」測試雷射", "c-ok");
+        document.getElementById("infoBox").textContent =
+          "已連線: " + bleDev.name + " | FFB2: [" + getProps(cFFB2) + "]" + (cFFB1 ? " | FFB1: [" + getProps(cFFB1) + "]" : "");
+        setUI(true);
+        log("就緒！請直接按「2. 發送 ATK001#」看雷射是否亮起！", "c-ok");
       } catch (err) {
-        log("錯誤：" + err.name + " - " + err.message, "c-err");
+        log("連線錯誤：" + err.message, "c-err");
         setUI(false);
       } finally {
         this.disabled = false;
@@ -114,24 +120,41 @@
 
     async function sendOnce() {
       if (!cFFB2 || !bleDev || !bleDev.gatt.connected) return log("未連線", "c-err");
-      log("發送 ATK001# (writeWithoutResponse) -> FFB2", "c-step");
+      log("送出 ATK001# -> FFB2...", "c-step");
       await cFFB2.writeValueWithoutResponse(CMD_ATK001);
-      log("指令已送出！", "c-ok");
+      log("送出成功！", "c-ok");
     }
 
-    document.getElementById("btnCmd").onclick = async function () {
-      try { await sendOnce(); } catch (e) { log("發送失敗: " + e.message, "c-err"); }
+    document.getElementById("btnCmd").onclick = async () => {
+      try { await sendOnce(); } catch (e) { log("送出失敗: " + e.message, "c-err"); }
     };
 
-    document.getElementById("btnMeas").onclick = async function () {
+    document.getElementById("btnMeas").onclick = async () => {
       try {
         await sendOnce();
         await new Promise(r => setTimeout(r, 150));
         await sendOnce();
-      } catch (e) { log("測距觸發失敗: " + e.message, "c-err"); }
+      } catch (e) { log("測距失敗: " + e.message, "c-err"); }
+    };
+
+    document.getElementById("btnSub1").onclick = async () => {
+      try {
+        log("呼叫 FFB1 startNotifications()...", "c-step");
+        await cFFB1.startNotifications();
+        log("FFB1 Notify 開啟成功！", "c-ok");
+      } catch (e) { log("FFB1 Notify 失敗: " + e.message, "c-err"); }
+    };
+
+    document.getElementById("btnSub2").onclick = async () => {
+      try {
+        log("呼叫 FFB2 startNotifications()...", "c-step");
+        await cFFB2.startNotifications();
+        log("FFB2 Notify 開啟成功！", "c-ok");
+      } catch (e) { log("FFB2 Notify 失敗: " + e.message, "c-err"); }
     };
 
     function onNotify(e) {
+      const name = e.target.uuid.includes("ffb2") ? "FFB2" : "FFB1";
       const bytes = new Uint8Array(e.target.value.buffer);
       const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
       const asc = Array.from(bytes).map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : ".").join("");
@@ -140,7 +163,7 @@
         const raw = (bytes[3] << 24) | (bytes[4] << 16) | (bytes[5] << 8) | bytes[6];
         dist = " -> 解析距離: " + (raw / 10000).toFixed(4) + " m";
       }
-      log("[Notify FFB2] (" + bytes.length + "B) HEX: [" + hex + "] | ASCII: " + asc + dist, "c-notify");
+      log("[Notify " + name + "] (" + bytes.length + "B) HEX: [" + hex + "] | ASCII: " + asc + dist, "c-notify");
     }
 
     function onDisc() {
