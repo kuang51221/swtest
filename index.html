@@ -25,7 +25,7 @@
 </head>
 <body>
   <div class="container">
-    <h2>SNDWAY FFB0 診斷與 ATK001 測試</h2>
+    <h2>SNDWAY FFB0 診斷與 ATK001 測試 (FFB2 優先)</h2>
     <div class="toolbar">
       <button id="btnScan" class="btn-scan">1. 連線 SNDWAY</button>
       <button id="btnCmd" class="btn-cmd" disabled>2. 傳送 ATK001# 命令</button>
@@ -71,10 +71,12 @@
     }
 
     async function bindNotify(c, label) {
-      let info = label + " (" + c.uuid + ")\n  屬性: [" + getProps(c) + "]\n";
+      const props = getProps(c);
+      log("取得特徵值 " + label + " | UUID: " + c.uuid + " | 屬性: [" + props + "]", "c-ok");
+      let info = label + " (" + c.uuid + ")\n  屬性: [" + props + "]\n";
       if (c.properties.notify || c.properties.indicate) {
         try {
-          log("階段 5：啟動 " + label + " Notify...", "c-step");
+          log("啟動 " + label + " startNotifications()...", "c-step");
           await c.startNotifications();
           c.removeEventListener("characteristicvaluechanged", onNotify);
           c.addEventListener("characteristicvaluechanged", onNotify);
@@ -85,7 +87,7 @@
           info += "  Notify: 失敗 (" + e.message + ")\n";
         }
       } else {
-        log("  -> " + label + " 不支援 Notify，略過", "c-warn");
+        log("  -> " + label + " 不支援 Notify，略過訂閱", "c-warn");
         info += "  Notify: 不支援\n";
       }
       return info;
@@ -119,15 +121,24 @@
         log("階段 4 完成：已取得 FFB0", "c-ok");
 
         let tree = "Service: " + svc.uuid + "\n\n";
-        try {
-          cFFB1 = await svc.getCharacteristic(FFB1_UUID);
-          tree += await bindNotify(cFFB1, "FFB1") + "\n";
-        } catch (e1) { tree += "FFB1 讀取失敗: " + e1.message + "\n\n"; }
 
+        log("階段 5-1：優先讀取 FFB2_UUID...", "c-step");
         try {
           cFFB2 = await svc.getCharacteristic(FFB2_UUID);
           tree += await bindNotify(cFFB2, "FFB2") + "\n";
-        } catch (e2) { tree += "FFB2 讀取失敗: " + e2.message + "\n\n"; }
+        } catch (e2) {
+          log("FFB2 讀取失敗: " + e2.message, "c-err");
+          tree += "FFB2 讀取失敗: " + e2.message + "\n\n";
+        }
+
+        log("階段 5-2：接著讀取 FFB1_UUID...", "c-step");
+        try {
+          cFFB1 = await svc.getCharacteristic(FFB1_UUID);
+          tree += await bindNotify(cFFB1, "FFB1") + "\n";
+        } catch (e1) {
+          log("FFB1 讀取失敗: " + e1.message, "c-err");
+          tree += "FFB1 讀取失敗: " + e1.message + "\n\n";
+        }
 
         document.getElementById("treeBox").textContent = tree;
         log("階段 6：就緒！請點擊「2. 傳送 ATK001# 命令」", "c-ok");
