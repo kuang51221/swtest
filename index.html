@@ -206,28 +206,13 @@
         const maxRetries = 4;
         for (let attempt = 1; attempt <= maxRetries; attempt++) {
           try {
-            //updateStatus(`⏳ 建立 GATT 連線與探索服務 (第 ${attempt}/${maxRetries} 次)...`);
+            updateStatus(`⏳ 建立 GATT 連線 (第 ${attempt}/${maxRetries} 次)...`);
             const server = await bleDevice.gatt.connect();
 
-            // 關鍵修正：等待 1200ms 讓測距儀連續觸發的 OnGattServicesChanged 全部穩定
-            updateStatus("⏳ 等待底層 GATT 服務刷新完成...");
-            await new Promise((r) => setTimeout(r, 1200));
+            // 縮短等待時間至 150ms，避免等太久被 TI 晶片或服務刷新踢掉
+            await new Promise((r) => setTimeout(r, 150));
 
-            if (!server.connected) {
-              throw new Error("握手期間設備主動斷線");
-            }
-
-            // 在不斷開連線的情況下，最多嘗試 3 次抓取服務（避開服務重整瞬間）
-            let service = null;
-            for (let sTry = 1; sTry <= 3; sTry++) {
-              try {
-                service = await server.getPrimaryService(SERVICE_UUID);
-                break;
-              } catch (sErr) {
-                if (sTry === 3 || !server.connected) throw sErr;
-                await new Promise((r) => setTimeout(r, 500));
-              }
-            }
+            const service = await server.getPrimaryService(SERVICE_UUID);
             charFFB2 = await service.getCharacteristic(CHAR_FFB2_UUID);
 
             await charFFB2.startNotifications();
