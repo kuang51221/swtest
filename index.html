@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SNDWAY GATT 服務診斷工具</title>
+  <title>SNDWAY FFB0 診斷與 ATK001 測試器</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
@@ -46,10 +46,11 @@
       cursor: pointer;
     }
     button:disabled {
-      opacity: 0.5;
+      opacity: 0.45;
       cursor: not-allowed;
     }
     .btn-primary { background: #0284c7; color: #fff; }
+    .btn-cmd { background: #16a34a; color: #fff; }
     .btn-danger { background: #dc2626; color: #fff; }
     .btn-secondary { background: #475569; color: #fff; }
     .info-card {
@@ -82,7 +83,7 @@
       border: 1px solid #334155;
       border-radius: 8px;
       padding: 12px;
-      min-height: 80px;
+      min-height: 60px;
       font-size: 13px;
       margin-bottom: 16px;
       white-space: pre-wrap;
@@ -93,26 +94,28 @@
       border: 1px solid #334155;
       border-radius: 8px;
       padding: 12px;
-      height: 280px;
+      height: 320px;
       overflow-y: auto;
       font-size: 12px;
-      line-height: 1.5;
+      line-height: 1.6;
     }
     .log-time { color: #64748b; margin-right: 6px; }
     .log-step { color: #38bdf8; }
     .log-ok { color: #4ade80; }
+    .log-notify { color: #f472b6; font-weight: bold; }
     .log-warn { color: #fbbf24; }
     .log-err { color: #f87171; }
   </style>
 </head>
 <body>
   <div class="container">
-    <h2>🔍 SNDWAY GATT 服務與階段診斷器</h2>
+    <h2>🔍 SNDWAY FFB0 診斷與 ATK001 指令測試</h2>
 
     <div class="toolbar">
-      <button id="btnScan" class="btn-primary" onclick="startDiagnosis()">1. 掃描並連線 SNDWAY</button>
+      <button id="btnScan" class="btn-primary" onclick="startDiagnosis()">1. 連線 SNDWAY</button>
+      <button id="btnSendCmd" class="btn-cmd" onclick="sendAtk001()" disabled>2. 傳送 ATK001# 命令</button>
       <button id="btnDisconnect" class="btn-danger" onclick="disconnectDevice()" disabled>斷開連線</button>
-      <button class="btn-secondary" onclick="clearLogs()">清除日誌</button>
+      <button id="btnSecondary" class="btn-secondary" onclick="clearLogs()">清除日誌</button>
     </div>
 
     <div class="info-card">
@@ -122,23 +125,22 @@
       <div><span class="info-label">Target Service:</span><span>0000ffb0-0000-1000-8000-00805f9b34fb</span></div>
     </div>
 
-    <div class="section-title">📋 Services & Characteristics 樹狀結構：</div>
-    <div id="serviceTree" class="tree-box">尚未取得服務列表...</div>
+    <div class="section-title">📋 FFB0 特徵值與 Notify 訂閱狀態：</div>
+    <div id="serviceTree" class="tree-box">尚未取得特徵值狀態...</div>
 
-    <div class="section-title">⏱️ 執行階段詳細日誌 (Step-by-Step Log)：</div>
+    <div class="section-title">⏱️ 執行階段與 Notify 接收日誌：</div>
     <div id="logBox" class="log-box"></div>
   </div>
 
   <script>
     const TARGET_SERVICE = "0000ffb0-0000-1000-8000-00805f9b34fb";
-    const KNOWN_SERVICES = [
-      "0000ffb0-0000-1000-8000-00805f9b34fb",
-      "f000ffc0-0451-4000-b000-000000000000",
-      "00001800-0000-1000-8000-00805f9b34fb",
-      "00001801-0000-1000-8000-00805f9b34fb"
-    ];
+    const CHAR_FFB1_UUID = "0000ffb1-0000-1000-8000-00805f9b34fb";
+    const CHAR_FFB2_UUID = "0000ffb2-0000-1000-8000-00805f9b34fb";
+    const CMD_ATK001 = new Uint8Array([0x41, 0x54, 0x4b, 0x30, 0x30, 0x31, 0x23]); // "ATK001#"
 
     let currentDevice = null;
+    let charFFB1 = null;
+    let charFFB2 = null;
 
     function getTimestamp() {
       const now = new Date();
@@ -169,6 +171,7 @@
       badge.textContent = connected ? "Connected" : "Disconnected";
       badge.className = "status-badge " + (connected ? "ok" : "err");
       document.getElementById("btnDisconnect").disabled = !connected;
+      document.getElementById("btnSendCmd").disabled = !connected;
     }
 
     function clearLogs() {
@@ -182,71 +185,99 @@
       }
     }
 
+    function getPropList(char) {
+      const props = [];
+      for (const k in char.properties) {
+        if (char.properties[k] === true) props.push(k);
+      }
+      return props;
+    }
+
+    async function setupNotifyIfSupported(char, shortName) {
+      const props = getPropList(char);
+      let statusText = `Characteristic: ${char.uuid} (${shortName})\n  Properties: [${props.join(", ")}]\n`;
+
+      if (char.properties.notify || char.properties.indicate) {
+        try {
+          addLog(`階段 5：正在啟動 ${shortName} 的 startNotifications()...`, "step");
+          await char.startNotifications();
+          char.removeEventListener("characteristicvaluechanged", onNotifyReceived);
+          char.addEventListener("characteristicvaluechanged", onNotifyReceived);
+          addLog(`  └─ ✅ ${shortName} Notify 訂閱成功！`, "ok");
+          statusText += `  Notify Status: ✅ 已開啟監聽\n`;
+        } catch (err) {
+          addLog(`  └─ ❌ ${shortName} Notify 啟動失敗: ${err.message}`, "err");
+          statusText += `  Notify Status: ❌ 啟動失敗 (${err.message})\n`;
+        }
+      } else {
+        addLog(`  └─ ℹ️ ${shortName} 不支援 Notify/Indicate 屬性，略過訂閱`, "warn");
+        statusText += `  Notify Status: ℹ️ 不支援通知\n`;
+      }
+      return statusText;
+    }
+
     async function startDiagnosis() {
       const btnScan = document.getElementById("btnScan");
       btnScan.disabled = true;
       document.getElementById("serviceTree").textContent = "等待連線探索中...";
+      charFFB1 = null;
+      charFFB2 = null;
 
       try {
-        addLog("階段 1：呼叫 navigator.bluetooth.requestDevice()，過濾 namePrefix: 'SNDWAY'...", "step");
+        addLog("階段 1：呼叫 requestDevice() 搜尋 SNDWAY（僅宣告 0000ffb0）...", "step");
         currentDevice = await navigator.bluetooth.requestDevice({
           filters: [{ namePrefix: "SNDWAY" }],
-          optionalServices: KNOWN_SERVICES
+          optionalServices: [TARGET_SERVICE]
         });
 
         document.getElementById("infoName").textContent = currentDevice.name || "(無名稱)";
         document.getElementById("infoId").textContent = currentDevice.id || "-";
-        addLog(`階段 1 完成：已選定設備 Name="${currentDevice.name}", ID="${currentDevice.id}"`, "ok");
+        addLog(`階段 1 完成：選定設備 Name="${currentDevice.name}"`, "ok");
 
         currentDevice.removeEventListener("gattserverdisconnected", onGattDisconnected);
         currentDevice.addEventListener("gattserverdisconnected", onGattDisconnected);
 
-        addLog("階段 2：開始呼叫 device.gatt.connect() 建立底層連線...", "step");
+        addLog("階段 2：呼叫 device.gatt.connect() 建立底層連線...", "step");
         const server = await currentDevice.gatt.connect();
         setConnectedUI(server.connected);
-        addLog(`階段 2 完成：device.gatt.connect() 返回，server.connected = ${server.connected}`, "ok");
+        addLog(`階段 2 完成：server.connected = ${server.connected}`, "ok");
 
-        addLog("階段 3：等待 400ms 讓 Windows Realtek 驅動完成服務發現交握...", "step");
-        await new Promise((r) => setTimeout(r, 400));
+        addLog("階段 3：等待 350ms 讓底層完成握手...", "step");
+        await new Promise((r) => setTimeout(r, 350));
 
         if (!server.connected) {
-          throw new Error("等待交握期間 GATT Server 已斷線 (server.connected = false)");
+          throw new Error("等待握手期間設備已斷線");
         }
 
-        addLog("階段 4：呼叫 server.getPrimaryServices() 取得所有授權的服務列表...", "step");
-        const services = await server.getPrimaryServices();
-        addLog(`階段 4 完成：共取得 ${services.length} 個 Primary Services`, "ok");
+        addLog(`階段 4：直接取得目標服務 getPrimaryService(${TARGET_SERVICE})...`, "step");
+        const service = await server.getPrimaryService(TARGET_SERVICE);
+        addLog("階段 4 完成：成功取得 FFB0 服務物件", "ok");
 
-        let treeOutput = "";
-        for (const service of services) {
-          const isTarget = service.uuid === TARGET_SERVICE ? "  <-- [目標服務]" : "";
-          treeOutput += `Service: ${service.uuid}${isTarget}\n`;
-          addLog(`階段 5：探索 Service [${service.uuid}] 底下的 Characteristics...`, "step");
+        let treeOutput = `Service: ${service.uuid}\n\n`;
 
-          try {
-            const chars = await service.getCharacteristics();
-            addLog(`  └─ 找到 ${chars.length} 個 Characteristics`, "ok");
-
-            for (const c of chars) {
-              const props = [];
-              for (const k in c.properties) {
-                if (c.properties[k] === true) props.push(k);
-              }
-              treeOutput += `  ├─ Characteristic: ${c.uuid}\n`;
-              treeOutput += `  │    Properties: [${props.join(", ")}]\n`;
-            }
-          } catch (charErr) {
-            treeOutput += `  └─ 讀取 Characteristics 失敗: ${charErr.message}\n`;
-            addLog(`  └─ 讀取 Characteristics 失敗: ${charErr.message}`, "err");
-          }
-          treeOutput += "\n";
+        // 取得並設定 0000ffb1
+        try {
+          charFFB1 = await service.getCharacteristic(CHAR_FFB1_UUID);
+          treeOutput += await setupNotifyIfSupported(charFFB1, "FFB1") + "\n";
+        } catch (e1) {
+          addLog(`讀取 FFB1 失敗: ${e1.message}`, "err");
+          treeOutput += `Characteristic: ${CHAR_FFB1_UUID} -> 讀取失敗 (${e1.message})\n\n`;
         }
 
-        document.getElementById("serviceTree").textContent = treeOutput || "未回傳任何服務";
-        addLog("階段 6：所有服務與特徵值列舉完成！", "ok");
+        // 取得並設定 0000ffb2
+        try {
+          charFFB2 = await service.getCharacteristic(CHAR_FFB2_UUID);
+          treeOutput += await setupNotifyIfSupported(charFFB2, "FFB2") + "\n";
+        } catch (e2) {
+          addLog(`讀取 FFB2 失敗: ${e2.message}`, "err");
+          treeOutput += `Characteristic: ${CHAR_FFB2_UUID} -> 讀取失敗 (${e2.message})\n\n`;
+        }
+
+        document.getElementById("serviceTree").textContent = treeOutput;
+        addLog("階段 6：就緒！請點擊「2. 傳送 ATK001# 命令」或按測距儀實體按鍵觀察 Notify", "ok");
 
       } catch (err) {
-        addLog(`❌ 流程中斷發生錯誤：${err.name}: ${err.message}`, "err");
+        addLog(`❌ 流程中斷：${err.name}: ${err.message}`, "err");
         document.getElementById("serviceTree").textContent = `錯誤：${err.message}`;
         setConnectedUI(false);
       } finally {
@@ -254,10 +285,45 @@
       }
     }
 
-    function onGattDisconnected(event) {
-      setConnectedUI(false);
-      addLog("⚠️ 事件觸發：gattserverdisconnected（設備已斷開連線）", "err");
-    }
-  </script>
-</body>
-</html>
+    async function sendAtk001() {
+      // 優先使用支援寫入的 FFB2，若無則嘗試 FFB1
+
+const targetChar = (charFFB2 && (charFFB2.properties.write || charFFB2.properties.writeWithoutResponse))
+? charFFB2
+: charFFB1;
+if (!targetChar || !currentDevice || !currentDevice.gatt.connected) {
+addLog("⚠️ 無法傳送：設備未連線或找不到可寫入的特徵值", "err");
+return;
+}
+const shortName = targetChar.uuid.includes("ffb2") ? "FFB2" : "FFB1";
+try {
+addLog(`📤 準備寫入 ATK001# (41 54 4B 30 30 31 23) 至 ${shortName}..., "step"`);
+if (targetChar.properties.writeWithoutResponse) {
+await targetChar.writeValueWithoutResponse(CMD_ATK001);
+} else {
+await targetChar.writeValue(CMD_ATK001);
+}
+addLog(`✅ 指令寫入 ${shortName} 完成，等待設備回傳 Notify..., "ok"`);
+} catch (err) {
+addLog(`❌ 寫入 ${shortName} 失敗：${err.message}, "err"`);
+}
+}
+function onNotifyReceived(event) {
+const char = event.target;
+const shortName = char.uuid.includes("ffb2") ? "FFB2" : char.uuid.includes("ffb1") ? "FFB1" : char.uuid;
+const dataView = event.target.value;
+const bytes = new Uint8Array(dataView.buffer);
+const hexStr = Array.from(bytes).map((b) => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
+const asciiStr = Array.from(bytes).map((b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : ".")).join("");
+let parsedInfo = "";
+if (bytes.length === 9 && bytes[0] === 0x41 && bytes[1] === 0x54 && bytes[2] === 0x44 && bytes[8] === 0x23) {
+const raw = (bytes[3] << 24) | (bytes[4] << 16) | (bytes[5] << 8) | bytes[6];
+const m = (raw / 10000).toFixed(4);
+parsedInfo =  '➔ 解析距離: ${m} m';
+}
+addLog(`📩 [Notify 來自 ${shortName}] (${bytes.length} Bytes) HEX: [${hexStr}] | ASCII: "${asciiStr}"${parsedInfo}, "notify"`);
+}
+function onGattDisconnected() {
+setConnectedUI(false);
+addLog(`"⚠️ 事件觸發：gattserverdisconnected（設備已斷開連線）", "err"`);
+}
